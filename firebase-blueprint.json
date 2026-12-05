@@ -1,0 +1,224 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated owner profile for a private Knowledge OS vault.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the vault owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320,
+          "description": "Verified email address of the vault owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Display name shown in the workspace profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user vault profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user vault profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Hierarchical folder node inside a user's private Knowledge OS vault.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique folder identifier."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Display name of the folder."
+        },
+        "parentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent folder ID or empty string for root folders."
+        },
+        "color": {
+          "type": "string",
+          "enum": ["violet", "blue", "mint", "amber"],
+          "maxLength": 20,
+          "description": "Accent color token for the folder."
+        },
+        "position": {
+          "type": "integer",
+          "description": "Zero-based sort position among sibling folders."
+        },
+        "importKey": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Deterministic blueprint key for idempotent folder reconciliation, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the folder was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the folder was last updated."
+        }
+      },
+      "required": ["id", "userId", "name", "parentId", "color", "position", "importKey", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Markdown knowledge note belonging to a user's vault.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique note identifier."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "folderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
+          "description": "Containing folder ID or empty string when unfiled."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Note title."
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "Markdown note body."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of up to 25 tag strings (max 64 chars each)."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the note is starred as a favorite."
+        },
+        "importKey": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Deterministic blueprint key for imported notes, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was last updated."
+        }
+      },
+      "required": ["id", "userId", "folderId", "title", "body", "tags", "favorite", "importKey", "createdAt", "updatedAt"]
+    },
+    "Attachment": {
+      "title": "Attachment",
+      "description": "File attachment metadata linked to a note and stored in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique attachment identifier."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "noteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent note ID."
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Firebase Storage object path."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Original attachment filename."
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "MIME content type of the attachment."
+        },
+        "fileSize": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the attachment record was created."
+        }
+      },
+      "required": ["id", "userId", "noteId", "storagePath", "fileName", "mimeType", "fileSize", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private owner profile document anchoring the user's vault."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "User-owned hierarchical folder documents."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User-owned knowledge notes."
+    },
+    "/users/{userId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/Attachment" },
+      "description": "User-owned attachment metadata linked to notes."
+    }
+  }
+}
