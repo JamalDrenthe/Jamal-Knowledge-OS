@@ -124,3 +124,5 @@ button { border: 0; cursor: pointer; }
 .landing-footer .avatar { display: grid; place-items: center; width: 22px; height: 22px; color: #fff; background: var(--accent); border-radius: 50%; font-size: 9px; font-weight: 700; }
 .landing-footer svg { color: var(--accent); }
 .landing-auth-error { margin: 0; padding: 10px 20px; background: color-mix(in srgb, var(--danger, #ef4444) 12%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--danger, #ef4444) 35%, transparent); color: var(--danger, #ef4444); font-size: 12px; text-align: center; }
+.brand-logo { display: block; height: 22px; width: auto; flex-shrink: 0; object-fit: contain; background: transparent; border: 0; box-shadow: none; }
+.brand-logo-footer { height: 14px; }

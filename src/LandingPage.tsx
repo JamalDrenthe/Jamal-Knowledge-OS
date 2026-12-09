@@ -1,21 +1,31 @@
-import { ArrowRight, FolderTree, Link2, Lock, Network, Paperclip, Sparkles, Star, Tags } from "lucide-react";
+import { ArrowRight, FolderTree, Link2, Lock, Network, Paperclip, ShieldCheck, Star, Tags } from "lucide-react";
 
 const features = [
   { icon: <FolderTree size={19} />, title: "Mappen & hiërarchie", text: "Organiseer notities in een eigen mappenboom met nesting, volgorde en bewerkingsmodus." },
   { icon: <Link2 size={19} />, title: "Verbonden ideeën", text: "Notities linken aan elkaar zodat kennis een netwerk vormt in plaats van losse lijsten." },
   { icon: <Network size={19} />, title: "Knowledge graph", text: "Bekijk je hele vault als een visueel netwerk van verbonden notities en thema's." },
-  { icon: <Sparkles size={19} />, title: "Direct opslaan", text: "Elke wijziging wordt automatisch en veilig opgeslagen — na verversen staat alles er nog." },
+  { icon: <ShieldCheck size={19} />, title: "Direct opslaan", text: "Elke wijziging wordt automatisch en veilig opgeslagen — na verversen staat alles er nog." },
   { icon: <Tags size={19} />, title: "Tags & favorieten", text: "Filter op tags, markeer favorieten en vind alles terug via zoeken en quick actions." },
   { icon: <Paperclip size={19} />, title: "Bijlagen", text: "Voeg bestanden toe aan notities, privé opgeslagen en alleen voor jou toegankelijk." },
 ];
 
-export default function LandingPage({ onLogin, authError }: { onLogin: () => void; authError?: string | null }) {
+export default function LandingPage({
+  onLogin,
+  authError,
+  theme = "light",
+}: {
+  onLogin: () => void;
+  authError?: string | null;
+  theme?: "light" | "dark";
+}) {
+  const logoSrc = theme === "dark" ? "/jdlogo-dark-transparent.png" : "/jdlogo-mark-light.png";
+
   return (
     <main className="landing-shell">
       {authError && <div className="landing-auth-error" role="alert">{authError}</div>}
       <header className="landing-nav">
         <div className="landing-brand">
-          <span className="brand-mark"><Sparkles size={16} /></span>
+          <img src={logoSrc} alt="Jamal Drenthe" className="brand-logo" />
           <span>Knowledge OS</span>
         </div>
         <button className="landing-login" onClick={onLogin}>Inloggen <ArrowRight size={14} /></button>
@@ -46,7 +56,7 @@ export default function LandingPage({ onLogin, authError }: { onLogin: () => voi
       </section>
 
       <footer className="landing-footer">
-        <span className="avatar">JD</span>
+        <img src={logoSrc} alt="Jamal Drenthe" className="brand-logo brand-logo-footer" />
         <span>Knowledge OS — gebouwd voor Jamal Drenthe</span>
         <Star size={13} />
       </footer>

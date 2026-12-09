@@ -337,7 +337,7 @@
     <header class="top-header">
         <a href="/" onclick="handleNavClick(event)" class="brand-link" aria-label="Knowledge OS Home">
             <div class="brand-logo-badge">
-                <svg viewBox="0 0 24 24" style="width:34px; height:34px;" fill="none" stroke="#3b82f6" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z"/><path d="M12 6v6l4 2"/></svg>
+                <img id="header-jd-logo" src="/jdlogo-mark-light.png" alt="Jamal Drenthe" style="height:22px; width:auto; object-fit:contain; display:block;" />
             </div>
             <span class="brand-name">Knowledge OS</span>
         </a>
@@ -366,7 +366,7 @@
             <!-- Middelste 3D Bedrijfslogo (VRIJ ZWEVEND IN 3D, GEEN ACHTERGRONDBOX) -->
             <div id="company-centerpiece" onclick="triggerLogoPulse(event)" class="centerpiece" title="Klik voor 3D interactie">
                 <div id="center-logo-box" class="center-logo-box">
-                    <svg viewBox="0 0 24 24" style="width:clamp(100px, 20vw, 160px); height:clamp(100px, 20vw, 160px); filter:drop-shadow(0 20px 35px rgba(59,130,246,0.45));" fill="none" stroke="#3b82f6" stroke-width="1.8"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z"/><path d="M12 6v6l4 2"/></svg>
+                    <img id="center-jd-logo" src="/jdlogo-mark-light.png" alt="Jamal Drenthe" style="height:clamp(68px, 14vw, 114px); width:auto; object-fit:contain; display:block;" />
                 </div>
             </div>
 
@@ -420,6 +420,12 @@
 
         // --- 2. Dark/Light Theme Switching ---
         function applyTheme(isDark) {
+            const logoSrc = isDark ? '/jdlogo-dark-transparent.png' : '/jdlogo-mark-light.png';
+            const headerLogo = document.getElementById('header-jd-logo');
+            const centerJdLogo = document.getElementById('center-jd-logo');
+            if (headerLogo) headerLogo.src = logoSrc;
+            if (centerJdLogo) centerJdLogo.src = logoSrc;
+
             if (isDark) {
                 document.documentElement.classList.add('dark');
                 document.getElementById('icon-sun').style.display = 'block';

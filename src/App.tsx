@@ -1,7 +1,30 @@
 import { ChangeEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, ChevronUp, Clock3, File, Folder, FolderPlus, GripVertical, Hash, LayoutGrid, Link2,
-  LogOut, Menu, Moon, Network, Paperclip, Pencil, Plus, Search, Sparkles, Star, Sun, Tag, Trash2, X,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Clock3,
+  File,
+  Folder,
+  FolderPlus,
+  GripVertical,
+  Hash,
+  LayoutGrid,
+  Link2,
+  Lock,
+  LogOut,
+  Menu,
+  Moon,
+  Network,
+  Paperclip,
+  Pencil,
+  Plus,
+  Search,
+  Star,
+  Sun,
+  Tag,
+  Trash2,
+  X,
 } from "lucide-react";
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from "firebase/auth";
 import {
@@ -1034,7 +1057,7 @@ function App() {
   if (!authenticated) {
     return (
       <>
-        <LandingPage onLogin={() => setShowAuth(true)} authError={authError} />
+        <LandingPage onLogin={() => setShowAuth(true)} authError={authError} theme={theme} />
         {showAuth && (
           <AuthModal
             onClose={() => setShowAuth(false)}
@@ -1050,7 +1073,7 @@ function App() {
   return (
     <main className="app-shell">
       <aside className={`sidebar ${mobileNav ? "is-open" : ""}`}>
-        <div className="brand-row"><div className="brand-mark"><Sparkles size={17} /></div><div><div className="brand-name">Knowledge OS</div><div className="brand-subtitle">Your connected second brain</div></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18} /></button></div>
+        <div className="brand-row"><img src={theme === "dark" ? "/jdlogo-dark-transparent.png" : "/jdlogo-mark-light.png"} alt="Jamal Drenthe" className="brand-logo" /><div><div className="brand-name">Knowledge OS</div><div className="brand-subtitle">Your connected second brain</div></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18} /></button></div>
         <nav className="side-nav" aria-label="Main navigation">
           <NavItem icon={<LayoutGrid size={16} />} label="All notes" active={workspaceView === "notes" && !activeFolderId && noteFilter === "all" && !tagFilter} onClick={() => { setActiveFolderId(null); setTagFilter(null); setNoteFilter("all"); setWorkspaceView("notes"); }} count={String(notes.length)} />
           <NavItem icon={<Clock3 size={16} />} label="Recently edited" active={noteFilter === "recent"} onClick={() => { setActiveFolderId(null); setTagFilter(null); setNoteFilter("recent"); setWorkspaceView("notes"); }} />
@@ -1062,7 +1085,7 @@ function App() {
           <div className="nav-label">Tags</div>
           <div className="tags-nav">{availableTags.slice(0, 8).map((tag) => <button key={tag} className={`tag-nav-item ${tagFilter === tag ? "active" : ""}`} onClick={() => { setActiveFolderId(null); setNoteFilter("all"); setTagFilter(tag); setWorkspaceView("notes"); }}> <span><Tag size={13} />#{tag}</span><small>{notes.filter((note) => note.tags.includes(tag)).length}</small></button>)}</div>
         </nav>
-        <div className="sidebar-bottom"><div className="sync-card"><Sparkles size={15} /><div><strong>Private workspace</strong><span>Changes save securely.</span></div></div><div className="profile-row"><span className="avatar avatar-large">{userInitials}</span><span><strong>{userDisplayName}</strong><small>Owner</small></span><button className="profile-login" onClick={() => void handleSignOut()} aria-label="Log out"><LogOut size={15} /></button></div></div>
+        <div className="sidebar-bottom"><div className="sync-card"><Lock size={15} /><div><strong>Private workspace</strong><span>Changes save securely.</span></div></div><div className="profile-row"><span className="avatar avatar-large">{userInitials}</span><span><strong>{userDisplayName}</strong><small>Owner</small></span><button className="profile-login" onClick={() => void handleSignOut()} aria-label="Log out"><LogOut size={15} /></button></div></div>
       </aside>
 
       <section className="workspace">
@@ -1094,7 +1117,7 @@ function AuthModal({ onClose, onGoogle, error, locked = false }: { onClose: () =
     <div className={`modal-backdrop ${locked ? "auth-locked" : ""}`} role="presentation" onMouseDown={locked ? undefined : onClose}>
       <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onMouseDown={(event) => event.stopPropagation()}>
         {!locked && <button className="modal-close" onClick={onClose} aria-label="Close"><X size={17} /></button>}
-        <div className="auth-icon"><Sparkles size={19} /></div>
+        <div className="auth-icon"><Lock size={19} /></div>
         <p className="eyebrow">Private workspace</p>
         <h2 id="auth-title">Welcome back</h2>
         <p className="auth-copy">Sign in with your Google account to access your private Knowledge OS vault.</p>
@@ -1191,7 +1214,6 @@ function GraphView({ notes, folders, onSelectNote, onNewNote }: { notes: Note[];
               ))}
             </svg>
             <button type="button" className="graph-node node-center" onClick={() => onSelectNote(centerNote.id)}>
-              <Sparkles size={20} />
               <strong>{centerNote.title || "Untitled note"}</strong>
               <span>{connectedNotes.length} {connectedNotes.length === 1 ? "connection" : "connections"}</span>
             </button>
