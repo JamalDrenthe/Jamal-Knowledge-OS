@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -155,6 +156,7 @@ function App() {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [workspaceView, setWorkspaceView] = useState<"notes" | "graph">("notes");
   const [mobileNav, setMobileNav] = useState(false);
+  const [mobileEditor, setMobileEditor] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderNameDraft, setFolderNameDraft] = useState("");
@@ -178,6 +180,12 @@ function App() {
   const [dropTarget, setDropTarget] = useState<{ id: string; mode: "before" | "inside" | "after" } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const navigationRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeMenuRef = useRef<HTMLButtonElement>(null);
+  const notesPanelRef = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLElement>(null);
+  const editorBackRef = useRef<HTMLButtonElement>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingNoteChangesRef = useRef<Map<string, Partial<Note>>>(new Map());
   const inFlightNoteChangesRef = useRef<Map<string, Partial<Note>>>(new Map());
@@ -370,7 +378,57 @@ function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (!mobileNav) return;
+
+    const viewport = window.matchMedia("(max-width: 900px)");
+    const closeOnDesktop = () => {
+      if (!viewport.matches) setMobileNav(false);
+    };
+    viewport.addEventListener("change", closeOnDesktop);
+    closeMenuRef.current?.focus();
+
+    return () => {
+      viewport.removeEventListener("change", closeOnDesktop);
+      if (viewport.matches) menuButtonRef.current?.focus();
+    };
+  }, [mobileNav]);
+
+  useLayoutEffect(() => {
+    editorRef.current?.scrollTo(0, 0);
+  }, [activeNoteId]);
+
+  useLayoutEffect(() => {
+    notesPanelRef.current?.scrollTo(0, 0);
+  }, [activeFolderId, noteFilter, search, tagFilter, workspaceView]);
+
+  function openNote(noteId: string) {
+    setActiveNoteId(noteId);
+    setWorkspaceView("notes");
+    setMobileEditor(true);
+    window.requestAnimationFrame(() => editorBackRef.current?.focus());
+  }
+
+  function showNotes(filter: "all" | "recent" | "favorites" = "all", folderId: string | null = null, tag: string | null = null) {
+    setActiveFolderId(folderId);
+    setTagFilter(tag);
+    setNoteFilter(filter);
+    setWorkspaceView("notes");
+    setMobileEditor(false);
+    setMobileNav(false);
+  }
+
+  function showGraph() {
+    setMobileNav(false);
+    setWorkspaceView("graph");
+  }
+
+  useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
+      if (mobileNav) {
+        if (event.key === "Escape") setMobileNav(false);
+        return;
+      }
+
       const modifier = event.metaKey || event.ctrlKey;
       if (modifier && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -386,7 +444,6 @@ function App() {
         void createNote();
       }
       if (event.key === "Escape") {
-        setMobileNav(false);
         setCommandPaletteOpen(false);
       }
     };
@@ -409,6 +466,8 @@ function App() {
         setFolders([]);
         setNotes([]);
         setActiveNoteId("");
+        setMobileEditor(false);
+        setMobileNav(false);
         setSessionReady(true);
         setWorkspaceReady(true);
         return;
@@ -629,8 +688,7 @@ function App() {
     const notePath = `users/${userId}/notes/${note.id}`;
 
     setNotes((current) => [note, ...current]);
-    setActiveNoteId(note.id);
-    setWorkspaceView("notes");
+    openNote(note.id);
     setSaved(false);
     setNoteSavePending((current) => ({ ...current, [note.id]: true }));
 
@@ -689,6 +747,7 @@ function App() {
   };
 
   const createFolder = () => {
+    setMobileNav(false);
     setFolderNameDraft("");
     setFolderParentDraft(activeFolderId);
     setFolderFormError("");
@@ -1070,34 +1129,116 @@ function App() {
   }
   if (!workspaceReady) return <main className="loading-screen">{saveError || "Loading your private vault…"}</main>;
 
+  const collectionTitle = (activeFolderId ? folderMap.get(activeFolderId)?.name
+    : tagFilter ? `#${tagFilter}`
+    : noteFilter === "recent" ? "Recently edited"
+    : noteFilter === "favorites" ? "Favorites"
+    : "All notes") ?? "All notes";
+
   return (
     <main className="app-shell">
-      <aside className={`sidebar ${mobileNav ? "is-open" : ""}`}>
-        <div className="brand-row"><img src={theme === "dark" ? "/jdlogo-dark-transparent.png" : "/jdlogo-mark-light.png"} alt="Jamal Drenthe" className="brand-logo" /><div><div className="brand-name">Knowledge OS</div><div className="brand-subtitle">Your connected second brain</div></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18} /></button></div>
+      {mobileNav && <div className="navigation-scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
+      <aside
+        id="workspace-navigation"
+        ref={navigationRef}
+        className={`sidebar ${mobileNav ? "is-open" : ""}`}
+        role={mobileNav ? "dialog" : undefined}
+        aria-modal={mobileNav || undefined}
+        aria-label="Workspace navigation"
+        onKeyDown={(event) => {
+          if (!mobileNav || event.key !== "Tab") return;
+          const buttons = navigationRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+          const first = buttons?.[0];
+          const last = buttons?.[buttons.length - 1];
+          if (event.shiftKey && event.target === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && event.target === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }}
+      >
+        <div className="brand-row">
+          <img src={theme === "dark" ? "/jdlogo-dark-transparent.png" : "/jdlogo-mark-light.png"} alt="" className="brand-logo" />
+          <div className="brand-name">Knowledge OS</div>
+          <button ref={closeMenuRef} className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={20} /></button>
+        </div>
+
         <nav className="side-nav" aria-label="Main navigation">
-          <NavItem icon={<LayoutGrid size={16} />} label="All notes" active={workspaceView === "notes" && !activeFolderId && noteFilter === "all" && !tagFilter} onClick={() => { setActiveFolderId(null); setTagFilter(null); setNoteFilter("all"); setWorkspaceView("notes"); }} count={String(notes.length)} />
-          <NavItem icon={<Clock3 size={16} />} label="Recently edited" active={noteFilter === "recent"} onClick={() => { setActiveFolderId(null); setTagFilter(null); setNoteFilter("recent"); setWorkspaceView("notes"); }} />
-          <NavItem icon={<Star size={16} />} label="Favorites" active={noteFilter === "favorites"} onClick={() => { setActiveFolderId(null); setTagFilter(null); setNoteFilter("favorites"); setWorkspaceView("notes"); }} count={String(notes.filter((note) => note.favorite).length)} />
-          <div className="nav-label nav-label-with-action"><span>Folders</span><span className="nav-label-buttons"><button className={`nav-add-button ${menuEditMode ? "is-active" : ""}`} onClick={() => setMenuEditMode((current) => !current)} aria-label={menuEditMode ? "Finish editing menu" : "Edit folders and notes"} title={menuEditMode ? "Done editing" : "Edit menu"}><Pencil size={13} /></button><button className="nav-add-button" onClick={createFolder} aria-label="Create folder"><FolderPlus size={14} /></button></span></div>
-          {folders.filter((folder) => !folder.parentId).sort((a, b) => a.position - b.position).map((folder) => <FolderTree key={folder.id} folder={folder} folders={folders} activeFolderId={activeFolderId} expanded={expanded} dropTarget={dropTarget} editMode={menuEditMode} onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))} onSelect={(id) => { setActiveFolderId(id); setTagFilter(null); setNoteFilter("all"); setWorkspaceView("notes"); }} onShift={shiftFolder} onDragStart={setDraggedFolderId} onDragOver={handleFolderDragOver} onDrop={handleFolderDrop} onDelete={(id) => void deleteFolder(id)} />)}
-          <div className="nav-label">Explore</div>
-          <NavItem icon={<Network size={16} />} label="Knowledge graph" active={workspaceView === "graph"} onClick={() => setWorkspaceView("graph")} />
-          <div className="nav-label">Tags</div>
-          <div className="tags-nav">{availableTags.slice(0, 8).map((tag) => <button key={tag} className={`tag-nav-item ${tagFilter === tag ? "active" : ""}`} onClick={() => { setActiveFolderId(null); setNoteFilter("all"); setTagFilter(tag); setWorkspaceView("notes"); }}> <span><Tag size={13} />#{tag}</span><small>{notes.filter((note) => note.tags.includes(tag)).length}</small></button>)}</div>
+          <NavItem icon={<LayoutGrid size={18} />} label="All notes" active={workspaceView === "notes" && !activeFolderId && noteFilter === "all" && !tagFilter} onClick={() => showNotes()} count={String(notes.length)} />
+          <NavItem icon={<Clock3 size={18} />} label="Recently edited" active={workspaceView === "notes" && noteFilter === "recent"} onClick={() => showNotes("recent")} />
+          <NavItem icon={<Star size={18} />} label="Favorites" active={workspaceView === "notes" && noteFilter === "favorites"} onClick={() => showNotes("favorites")} count={String(notes.filter((note) => note.favorite).length)} />
+          <NavItem icon={<Network size={18} />} label="Knowledge graph" active={workspaceView === "graph"} onClick={showGraph} />
+
+          <div className="nav-label nav-label-with-action">
+            <span>Folders</span>
+            <span className="nav-label-buttons">
+              <button className={`nav-add-button ${menuEditMode ? "is-active" : ""}`} onClick={() => setMenuEditMode((current) => !current)} aria-label="Edit folders and notes" aria-pressed={menuEditMode} title={menuEditMode ? "Done editing" : "Edit menu"}><Pencil size={16} /></button>
+              <button className="nav-add-button" onClick={createFolder} aria-label="Create folder" title="Create folder"><FolderPlus size={18} /></button>
+            </span>
+          </div>
+          {folders.filter((folder) => !folder.parentId).sort((a, b) => a.position - b.position).map((folder) => (
+            <FolderTree key={folder.id} folder={folder} folders={folders} activeFolderId={workspaceView === "notes" ? activeFolderId : null}
+              expanded={expanded} dropTarget={dropTarget} editMode={menuEditMode}
+              onToggle={(id) => setExpanded((current) => ({ ...current, [id]: !current[id] }))}
+              onSelect={(id) => showNotes("all", id)}
+              onShift={shiftFolder} onDragStart={setDraggedFolderId} onDragOver={handleFolderDragOver} onDrop={handleFolderDrop} onDelete={(id) => void deleteFolder(id)} />
+          ))}
+
+          {availableTags.length > 0 && <>
+            <div className="nav-label">Tags</div>
+            <div className="tags-nav">
+              {availableTags.map((tag) => (
+                <NavItem key={tag} icon={<Tag size={15} />} label={`#${tag}`} active={workspaceView === "notes" && tagFilter === tag}
+                  onClick={() => showNotes("all", null, tag)} count={String(notes.filter((note) => note.tags.includes(tag)).length)} />
+              ))}
+            </div>
+          </>}
         </nav>
-        <div className="sidebar-bottom"><div className="sync-card"><Lock size={15} /><div><strong>Private workspace</strong><span>Changes save securely.</span></div></div><div className="profile-row"><span className="avatar avatar-large">{userInitials}</span><span><strong>{userDisplayName}</strong><small>Owner</small></span><button className="profile-login" onClick={() => void handleSignOut()} aria-label="Log out"><LogOut size={15} /></button></div></div>
+
+        <footer className="sidebar-bottom">
+          <div className="profile-row">
+            <span className="avatar avatar-large" aria-hidden="true">{userInitials}</span>
+            <div className="profile-copy">
+              <strong title={userDisplayName}>{userDisplayName}</strong>
+              <small><Lock size={12} /> Private workspace</small>
+            </div>
+            <button className="profile-login" onClick={() => void handleSignOut()} aria-label="Log out" title="Log out"><LogOut size={18} /></button>
+          </div>
+        </footer>
       </aside>
 
-      <section className="workspace">
-        <header className="topbar"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>Personal vault</span><span className="crumb-separator">/</span><strong>{activeFolderId ? folderMap.get(activeFolderId)?.name : tagFilter ? `#${tagFilter}` : noteFilter === "recent" ? "Recently edited" : noteFilter === "favorites" ? "Favorites" : "All notes"}</strong></div><div className="topbar-actions"><div className="search-box"><Search size={16} /><input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your vault..." /><kbd>Ctrl K</kbd></div><button className="icon-button command-button" onClick={() => setCommandPaletteOpen(true)} aria-label="Open quick actions"><span>⌘</span></button><button className="icon-button theme-toggle" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>{theme === "light" ? <Moon size={17} /> : <Sun size={17} />}</button><button className="new-note-button" onClick={() => void createNote()}><Plus size={17} /> New note</button></div></header>
+      <section className="workspace" inert={mobileNav}>
+        <header className="topbar">
+          <button ref={menuButtonRef} className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-expanded={mobileNav} aria-controls="workspace-navigation"><Menu size={21} /></button>
+          <div className="breadcrumbs"><span>Personal vault</span><span className="crumb-separator">/</span><strong>{workspaceView === "graph" ? "Knowledge graph" : collectionTitle}</strong></div>
+          <div className="topbar-actions">
+            <div className="search-box">
+              <Search size={16} />
+              <input ref={searchInputRef} type="search" value={search} onChange={(event) => {
+                setSearch(event.target.value);
+                setWorkspaceView("notes");
+                setMobileEditor(false);
+              }} placeholder="Search notes" aria-label="Search notes" />
+              <kbd>Ctrl K</kbd>
+            </div>
+            <button className="icon-button command-button" onClick={() => setCommandPaletteOpen(true)} aria-label="Open quick actions" title="Quick actions"><span>⌘</span></button>
+            <button className="icon-button theme-toggle" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>{theme === "light" ? <Moon size={17} /> : <Sun size={17} />}</button>
+            <button className="new-note-button" onClick={() => void createNote()}><Plus size={18} /> New note</button>
+          </div>
+        </header>
 
-        {workspaceView === "graph" ? <GraphView notes={notes} folders={folders} onSelectNote={(noteId) => { setActiveNoteId(noteId); setWorkspaceView("notes"); }} onNewNote={() => void createNote()} /> : <div className="content-grid">
-          <section className="notes-panel"><div className="panel-heading"><div><p className="eyebrow">Your knowledge base</p><h1>{activeFolderId ? folderMap.get(activeFolderId)?.name : tagFilter ? `#${tagFilter}` : noteFilter === "recent" ? "Recently edited" : noteFilter === "favorites" ? "Favorites" : "All notes"}</h1></div><button className="view-toggle" aria-label="Grid view"><LayoutGrid size={16} /></button></div><div className="notes-meta"><span>{filteredNotes.length} notes</span><button onClick={() => setNotes((current) => [...current].sort((a, b) => a.title.localeCompare(b.title)))}>A–Z <ChevronDown size={13} /></button></div><div className="note-list">{filteredNotes.map((note) => <div className="note-card-row" key={note.id}><button className={`note-card ${activeNote?.id === note.id ? "selected" : ""}`} onClick={() => setActiveNoteId(note.id)}><span className={`note-dot ${folderMap.get(note.folderId)?.color || "violet"}`} /><span className="note-card-body"><strong>{note.title}</strong><span>{note.body.split("\n")[0] || "Empty note"}</span><small>{note.updated} <i /> {note.tags.map((tag) => `#${tag}`).join("  ")}</small></span>{note.favorite && <span className="favorite-star"><Star size={13} fill="currentColor" /></span>}</button>{menuEditMode && <button type="button" className="note-delete-button" onClick={() => void deleteNote(note.id)} aria-label={`Delete ${note.title}`} title={`Delete ${note.title}`}><Trash2 size={13} /></button>}</div>)}{!filteredNotes.length && <div className="empty-state"><Search size={22} /><strong>No notes found</strong><span>Try another search or folder.</span></div>}</div></section>
+        {workspaceView === "graph" ? <GraphView notes={notes} folders={folders} onSelectNote={openNote} onNewNote={() => void createNote()} /> : <div className={`content-grid ${mobileEditor && activeNote ? "show-editor" : ""}`}>
+          <section ref={notesPanelRef} className="notes-panel" aria-labelledby="notes-heading" tabIndex={-1}><div className="panel-heading"><h1 id="notes-heading">{collectionTitle}</h1></div><div className="notes-meta"><span>{filteredNotes.length} notes</span><button onClick={() => setNotes((current) => [...current].sort((a, b) => a.title.localeCompare(b.title)))}>A–Z <ChevronDown size={13} /></button></div><div className="note-list">{filteredNotes.map((note) => <div className="note-card-row" key={note.id}><button className={`note-card ${activeNote?.id === note.id ? "selected" : ""}`} onClick={() => openNote(note.id)}><span className={`note-dot ${folderMap.get(note.folderId)?.color || "violet"}`} /><span className="note-card-body"><strong>{note.title}</strong><span>{note.body.split("\n")[0] || "Empty note"}</span><small>{note.updated} <i /> {note.tags.map((tag) => `#${tag}`).join("  ")}</small></span>{note.favorite && <span className="favorite-star"><Star size={13} fill="currentColor" /></span>}</button>{menuEditMode && <button type="button" className="note-delete-button" onClick={() => void deleteNote(note.id)} aria-label={`Delete ${note.title}`} title={`Delete ${note.title}`}><Trash2 size={13} /></button>}</div>)}{!filteredNotes.length && <div className="empty-state"><Search size={22} /><strong>No notes found</strong><span>Try another search or folder.</span></div>}</div></section>
 
-          {activeNote ? <article className="editor-panel"><div className="editor-toolbar"><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => void openAttachment(attachment)}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => setActiveNoteId(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
+          {activeNote ? <article ref={editorRef} className="editor-panel"><div className="editor-toolbar"><div className="editor-navigation"><button ref={editorBackRef} className="icon-button editor-back" aria-label="Back to notes" onClick={() => {
+            setMobileEditor(false);
+            window.requestAnimationFrame(() => notesPanelRef.current?.focus({ preventScroll: true }));
+          }}><ArrowLeft size={20} /></button><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div></div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => void openAttachment(attachment)}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => openNote(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
         </div>}
       </section>
-      {commandPaletteOpen && <CommandPalette onClose={() => setCommandPaletteOpen(false)} onNewNote={() => { setCommandPaletteOpen(false); void createNote(); }} onNewFolder={() => { setCommandPaletteOpen(false); createFolder(); }} onAllNotes={() => { setCommandPaletteOpen(false); setActiveFolderId(null); setTagFilter(null); setNoteFilter("all"); setWorkspaceView("notes"); }} onFavorites={() => { setCommandPaletteOpen(false); setActiveFolderId(null); setTagFilter(null); setNoteFilter("favorites"); setWorkspaceView("notes"); }} onRecent={() => { setCommandPaletteOpen(false); setActiveFolderId(null); setTagFilter(null); setNoteFilter("recent"); setWorkspaceView("notes"); }} onGraph={() => { setCommandPaletteOpen(false); setWorkspaceView("graph"); }} onToggleTheme={() => { setCommandPaletteOpen(false); setTheme(theme === "light" ? "dark" : "light"); }} />}
+      {commandPaletteOpen && <CommandPalette onClose={() => setCommandPaletteOpen(false)} onNewNote={() => { setCommandPaletteOpen(false); void createNote(); }} onNewFolder={() => { setCommandPaletteOpen(false); createFolder(); }} onAllNotes={() => { setCommandPaletteOpen(false); showNotes(); }} onFavorites={() => { setCommandPaletteOpen(false); showNotes("favorites"); }} onRecent={() => { setCommandPaletteOpen(false); showNotes("recent"); }} onGraph={() => { setCommandPaletteOpen(false); showGraph(); }} onToggleTheme={() => { setCommandPaletteOpen(false); setTheme(theme === "light" ? "dark" : "light"); }} />}
       {folderModalOpen && <FolderModal name={folderNameDraft} parentId={folderParentDraft} folders={folders} error={folderFormError} onNameChange={setFolderNameDraft} onParentChange={setFolderParentDraft} onClose={() => setFolderModalOpen(false)} onSubmit={(name, parentId) => void saveNewFolder(name, parentId)} />}
       {showAuth && <AuthModal onClose={() => setShowAuth(false)} onGoogle={() => void handleGoogleAuth()} error={authError} />}
     </main>
@@ -1109,7 +1250,7 @@ function FolderTree({ folder, folders, activeFolderId, expanded, dropTarget, edi
   const siblings = folders.filter((item) => item.parentId === folder.parentId).sort((a, b) => a.position - b.position);
   const siblingIndex = siblings.findIndex((item) => item.id === folder.id);
   const dropMode = dropTarget?.id === folder.id ? dropTarget.mode : "";
-  return <div className="folder-tree"><div className={`folder-drop-row ${dropMode ? `drop-${dropMode}` : ""}`} draggable onDragStart={() => onDragStart(folder.id)} onDragOver={(event) => onDragOver(event, folder.id)} onDrop={(event) => void onDrop(event, folder.id)}><div className={`nav-item folder-item ${activeFolderId === folder.id ? "active" : ""}`}><div className="folder-main">{children.length ? <button type="button" className="tree-toggle" onClick={() => onToggle(folder.id)} aria-label={`${expanded[folder.id] ? "Collapse" : "Expand"} ${folder.name}`} aria-expanded={expanded[folder.id]}>{expanded[folder.id] ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button> : <span className="tree-spacer" aria-hidden="true" />}<button type="button" className="folder-select" onClick={() => onSelect(folder.id)} title={folder.name}><span><Folder size={16} />{folder.name}</span></button></div><span className="folder-row-actions"><button type="button" className="folder-move-button" disabled={siblingIndex <= 0} onClick={() => void onShift(folder.id, -1)} aria-label={`Move ${folder.name} up`} title={siblingIndex <= 0 ? "Already first" : `Move ${folder.name} up`}><ChevronUp size={13} /></button><button type="button" className="folder-move-button" disabled={siblingIndex === siblings.length - 1} onClick={() => void onShift(folder.id, 1)} aria-label={`Move ${folder.name} down`} title={siblingIndex === siblings.length - 1 ? "Already last" : `Move ${folder.name} down`}><ChevronDown size={13} /></button><span className="folder-drag-handle" title={`Drag ${folder.name} to reorder`} aria-label={`Drag ${folder.name} to reorder`}><GripVertical size={15} aria-hidden="true" /></span>{editMode && <button type="button" className="folder-move-button folder-delete-button" onClick={() => onDelete(folder.id)} aria-label={`Delete ${folder.name}`} title={`Delete ${folder.name}`}><Trash2 size={13} /></button>}</span></div></div>{expanded[folder.id] && children.map((child) => <div className="nested-folder" key={child.id}><FolderTree folder={child} folders={folders} activeFolderId={activeFolderId} expanded={expanded} dropTarget={dropTarget} onToggle={onToggle} onSelect={onSelect} onShift={onShift} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onDelete={onDelete} editMode={editMode} /></div>)}</div>;
+  return <div className="folder-tree"><div className={`folder-drop-row ${dropMode ? `drop-${dropMode}` : ""}${editMode ? " is-editing" : ""}`} draggable onDragStart={() => onDragStart(folder.id)} onDragOver={(event) => onDragOver(event, folder.id)} onDrop={(event) => void onDrop(event, folder.id)}><div className={`nav-item folder-item ${activeFolderId === folder.id ? "active" : ""}`}><div className="folder-main">{children.length ? <button type="button" className="tree-toggle" onClick={() => onToggle(folder.id)} aria-label={`${expanded[folder.id] ? "Collapse" : "Expand"} ${folder.name}`} aria-expanded={Boolean(expanded[folder.id])}>{expanded[folder.id] ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button> : <span className="tree-spacer" aria-hidden="true" />}<button type="button" className="folder-select" onClick={() => onSelect(folder.id)} aria-current={activeFolderId === folder.id ? "page" : undefined} title={folder.name}><Folder size={16} /><span>{folder.name}</span></button></div><span className="folder-row-actions"><button type="button" className="folder-move-button" disabled={siblingIndex <= 0} onClick={() => void onShift(folder.id, -1)} aria-label={`Move ${folder.name} up`} title={siblingIndex <= 0 ? "Already first" : `Move ${folder.name} up`}><ChevronUp size={13} /></button><button type="button" className="folder-move-button" disabled={siblingIndex === siblings.length - 1} onClick={() => void onShift(folder.id, 1)} aria-label={`Move ${folder.name} down`} title={siblingIndex === siblings.length - 1 ? "Already last" : `Move ${folder.name} down`}><ChevronDown size={13} /></button><span className="folder-drag-handle" title={`Drag ${folder.name} to reorder`} aria-label={`Drag ${folder.name} to reorder`}><GripVertical size={15} aria-hidden="true" /></span>{editMode && <button type="button" className="folder-move-button folder-delete-button" onClick={() => onDelete(folder.id)} aria-label={`Delete ${folder.name}`} title={`Delete ${folder.name}`}><Trash2 size={13} /></button>}</span></div></div>{expanded[folder.id] && children.map((child) => <div className="nested-folder" key={child.id}><FolderTree folder={child} folders={folders} activeFolderId={activeFolderId} expanded={expanded} dropTarget={dropTarget} onToggle={onToggle} onSelect={onSelect} onShift={onShift} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onDelete={onDelete} editMode={editMode} /></div>)}</div>;
 }
 
 function AuthModal({ onClose, onGoogle, error, locked = false }: { onClose: () => void; onGoogle: () => void; error?: string; locked?: boolean }) {
@@ -1129,7 +1270,7 @@ function AuthModal({ onClose, onGoogle, error, locked = false }: { onClose: () =
 }
 
 function NavItem({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count?: string; active?: boolean; onClick?: () => void }) {
-  return <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}><span>{icon}{label}</span>{count && <small>{count}</small>}</button>;
+  return <button className={`nav-item ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} onClick={onClick}><span>{icon}<span className="nav-item-label">{label}</span></span>{count && <small>{count}</small>}</button>;
 }
 
 function FolderModal({ name, parentId, folders, error, onNameChange, onParentChange, onClose, onSubmit }: { name: string; parentId: string | null; folders: FolderItem[]; error?: string; onNameChange: (name: string) => void; onParentChange: (parentId: string | null) => void; onClose: () => void; onSubmit: (name: string, parentId: string | null) => void }) {
