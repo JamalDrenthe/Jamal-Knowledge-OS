@@ -1,6 +1,6 @@
-# Jamal Knowledge OS — Private Second Brain & Knowledge Graph
+# Knowledge OS — Private Second Brain & Knowledge Graph
 
-Jamal Knowledge OS is a private, cloud-synced Knowledge Operating System combining a clean note-taking environment with hierarchical folder organization, bidirectional note links, an interactive Knowledge Graph, file attachments, and Firebase persistence.
+Knowledge OS is a private, cloud-synced Knowledge Operating System combining a clean note-taking environment with hierarchical folder organization, bidirectional note links, an interactive Knowledge Graph, file attachments, and Firebase persistence.
 
 ## Tech Stack
 
