@@ -57,7 +57,7 @@ export default function LandingPage({
 
       <footer className="landing-footer">
         <img src={logoSrc} alt="Jamal Drenthe" className="brand-logo brand-logo-footer" />
-        <span>Knowledge OS — gebouwd voor Jamal Drenthe</span>
+        <span>Knowledge OS</span>
         <Star size={13} />
       </footer>
     </main>
