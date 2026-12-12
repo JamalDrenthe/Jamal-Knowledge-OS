@@ -31,7 +31,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } fr
 import {
   collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from "firebase/firestore";
-import { deleteObject, getDownloadURL, ref as storageRef, uploadBytes } from "firebase/storage";
+import { deleteObject, getBlob, ref as storageRef, uploadBytes } from "firebase/storage";
 import {
   auth, BLUEPRINT_LIMITS, clampString, db, googleProvider, handleFirestoreError, OperationType, sanitizeTags, storage,
 } from "./lib/firebase";
@@ -1087,29 +1087,30 @@ function App() {
     setSaved(true);
   };
 
-  const triggerLinkOpen = (url: string, fileName?: string) => {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    if (fileName) anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-  };
-
-  const openAttachment = async (attachment: Attachment) => {
-    if (attachment.file) {
-      const objectUrl = URL.createObjectURL(attachment.file);
-      triggerLinkOpen(objectUrl, attachment.name);
-      return;
-    }
-    if (!attachment.storagePath) return;
+  const downloadAttachment = async (attachment: Attachment) => {
+    const authGeneration = authGenerationRef.current;
     try {
-      const url = await getDownloadURL(storageRef(storage, attachment.storagePath));
-      triggerLinkOpen(url, attachment.name);
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Bijlage kon niet worden geopend.");
+      // Read via Firebase auth and Storage Rules; do not expose bearer download links.
+      const file = attachment.file || (attachment.storagePath
+        ? await getBlob(storageRef(storage, attachment.storagePath), 100 * 1024 * 1024)
+        : null);
+      if (!file || authGeneration !== authGenerationRef.current) return;
+      const objectUrl = URL.createObjectURL(file);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = attachment.name;
+      document.body.appendChild(anchor);
+      try {
+        anchor.click();
+      } finally {
+        anchor.remove();
+        // Let the browser start the download before releasing the bytes.
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+      }
+    } catch {
+      if (authGeneration === authGenerationRef.current) {
+        setSaveError("Bijlage kon niet worden gedownload. Controleer je verbinding en probeer opnieuw.");
+      }
     }
   };
 
@@ -1263,7 +1264,7 @@ function App() {
           {activeNote ? <article ref={editorRef} className="editor-panel"><div className="editor-toolbar"><div className="editor-navigation"><button ref={editorBackRef} className="icon-button editor-back" aria-label="Back to notes" onClick={() => {
             setMobileEditor(false);
             window.requestAnimationFrame(() => notesPanelRef.current?.focus({ preventScroll: true }));
-          }}><ArrowLeft size={20} /></button><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div>{noteSaveErrors[activeNote.id] && <button type="button" className="icon-button" aria-label="Notitie opnieuw opslaan" title="Notitie opnieuw opslaan" onClick={() => { setSaveError(""); void flushPendingNoteSaves(); }}>Opnieuw</button>}</div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => void openAttachment(attachment)}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => openNote(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
+          }}><ArrowLeft size={20} /></button><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div>{noteSaveErrors[activeNote.id] && <button type="button" className="icon-button" aria-label="Notitie opnieuw opslaan" title="Notitie opnieuw opslaan" onClick={() => { setSaveError(""); void flushPendingNoteSaves(); }}>Opnieuw</button>}</div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => { setSaveError(""); void downloadAttachment(attachment); }} aria-label={`Download ${attachment.name}`}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => openNote(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
         </div>}
       </section>
       {commandPaletteOpen && <CommandPalette onClose={() => setCommandPaletteOpen(false)} onNewNote={() => { setCommandPaletteOpen(false); void createNote(); }} onNewFolder={() => { setCommandPaletteOpen(false); createFolder(); }} onAllNotes={() => { setCommandPaletteOpen(false); showNotes(); }} onFavorites={() => { setCommandPaletteOpen(false); showNotes("favorites"); }} onRecent={() => { setCommandPaletteOpen(false); showNotes("recent"); }} onGraph={() => { setCommandPaletteOpen(false); showGraph(); }} onToggleTheme={() => { setCommandPaletteOpen(false); setTheme(theme === "light" ? "dark" : "light"); }} />}
