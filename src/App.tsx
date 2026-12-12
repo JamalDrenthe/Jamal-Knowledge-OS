@@ -187,6 +187,7 @@ function App() {
   const editorRef = useRef<HTMLElement>(null);
   const editorBackRef = useRef<HTMLButtonElement>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const noteFlushRef = useRef<Promise<boolean> | null>(null);
   const pendingNoteChangesRef = useRef<Map<string, Partial<Note>>>(new Map());
   const inFlightNoteChangesRef = useRef<Map<string, Partial<Note>>>(new Map());
   const creatingNotesRef = useRef<Map<string, Promise<boolean>>>(new Map());
@@ -208,6 +209,7 @@ function App() {
     saveGenerationRef.current += 1;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
+    noteFlushRef.current = null;
     pendingNoteChangesRef.current.clear();
     inFlightNoteChangesRef.current.clear();
     creatingNotesRef.current.clear();
@@ -315,6 +317,7 @@ function App() {
     const unsubFolders = onSnapshot(
       query(collection(db, foldersPath), where("userId", "==", currentUserId)),
       (snapshot) => {
+        if (authGeneration !== authGenerationRef.current) return;
         const next = snapshot.docs
           .map((d, index) => {
             const data = d.data() as FirestoreFolderDoc;
@@ -330,6 +333,7 @@ function App() {
         setFolders(next);
       },
       (error) => {
+        if (authGeneration !== authGenerationRef.current) return;
         try {
           handleFirestoreError(error, OperationType.LIST, foldersPath);
         } catch (err) {
@@ -341,10 +345,12 @@ function App() {
     const unsubNotes = onSnapshot(
       query(collection(db, notesPath), where("userId", "==", currentUserId)),
       (snapshot) => {
+        if (authGeneration !== authGenerationRef.current) return;
         latestNoteDocs = snapshot.docs.map((d) => d.data() as FirestoreNoteDoc);
         syncNotesState();
       },
       (error) => {
+        if (authGeneration !== authGenerationRef.current) return;
         try {
           handleFirestoreError(error, OperationType.LIST, notesPath);
         } catch (err) {
@@ -356,10 +362,12 @@ function App() {
     const unsubAttachments = onSnapshot(
       query(collection(db, attachmentsPath), where("userId", "==", currentUserId)),
       (snapshot) => {
+        if (authGeneration !== authGenerationRef.current) return;
         latestAttachmentDocs = snapshot.docs.map((d) => d.data() as FirestoreAttachmentDoc);
         syncNotesState();
       },
       (error) => {
+        if (authGeneration !== authGenerationRef.current) return;
         try {
           handleFirestoreError(error, OperationType.LIST, attachmentsPath);
         } catch (err) {
@@ -496,6 +504,7 @@ function App() {
             loadedWorkspaceUserRef.current = null;
           }
         } catch (err) {
+          if (authGeneration !== authGenerationRef.current) return;
           loadedWorkspaceUserRef.current = null;
           setFatalError(err instanceof Error ? err : new Error(String(err)));
         }
@@ -534,81 +543,75 @@ function App() {
     [notes],
   );
 
-  const flushPendingNoteSaves = async () => {
-    if (!userId) return;
-    if (saveTimerRef.current) {
+  const flushPendingNoteSaves = (): Promise<boolean> => {
+    if (!userId) return Promise.resolve(false);
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    // A logout, visibility change and debounce can all request a flush at once.
+    // Share one writer so older acknowledgements cannot clear newer edits.
+    if (noteFlushRef.current) return noteFlushRef.current;
     const saveGeneration = saveGenerationRef.current;
-    const entries = Array.from(pendingNoteChangesRef.current.entries());
-    pendingNoteChangesRef.current.clear();
-    if (!entries.length) return;
-
-    entries.forEach(([pendingNoteId, noteChanges]) => {
-      const existingInFlight = inFlightNoteChangesRef.current.get(pendingNoteId) || {};
-      inFlightNoteChangesRef.current.set(pendingNoteId, { ...existingInFlight, ...noteChanges });
-    });
-
-    const results = await Promise.all(entries.map(async ([pendingNoteId, noteChanges]) => {
-      const createPromise = creatingNotesRef.current.get(pendingNoteId);
-      if (createPromise) {
-        const createdOk = await createPromise;
-        if (!createdOk) {
-          inFlightNoteChangesRef.current.delete(pendingNoteId);
-          return { noteId: pendingNoteId, error: "Note creation failed." };
+    const isCurrent = () => saveGeneration === saveGenerationRef.current;
+    const run = Promise.resolve().then(async () => {
+      while (isCurrent() && pendingNoteChangesRef.current.size > 0) {
+        const entries = Array.from(pendingNoteChangesRef.current.entries());
+        pendingNoteChangesRef.current.clear();
+        entries.forEach(([noteId, changes]) => inFlightNoteChangesRef.current.set(noteId, changes));
+        const results = await Promise.all(entries.map(async ([noteId, changes]) => {
+          const creating = creatingNotesRef.current.get(noteId);
+          if (creating && !(await creating)) {
+            return { noteId, changes, error: "De notitie kon niet worden aangemaakt." };
+          }
+          if (!isCurrent()) return { noteId, changes, error: "" };
+          const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+          if (changes.title !== undefined) update.title = clampString(changes.title, BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH);
+          if (changes.body !== undefined) update.body = clampString(changes.body, BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH);
+          if (changes.tags !== undefined) update.tags = sanitizeTags(changes.tags);
+          if (changes.favorite !== undefined) update.favorite = Boolean(changes.favorite);
+          if (changes.folderId !== undefined) update.folderId = changes.folderId || "";
+          try {
+            await updateDoc(doc(db, "users", userId, "notes", noteId), update);
+            return { noteId, changes, error: "" };
+          } catch {
+            return { noteId, changes, error: "Niet opgeslagen. Controleer je verbinding en probeer opnieuw." };
+          }
+        }));
+        if (!isCurrent()) return false;
+        for (const { noteId, changes, error } of results) {
+          // A note deleted while the write was in progress must not be requeued.
+          const stillTracked = inFlightNoteChangesRef.current.delete(noteId);
+          if (error && stillTracked) {
+            pendingNoteChangesRef.current.set(noteId, { ...changes, ...pendingNoteChangesRef.current.get(noteId) });
+          }
+        }
+        setNoteSaveErrors((current) => {
+          const next = { ...current };
+          for (const { noteId, error } of results) {
+            if (error && pendingNoteChangesRef.current.has(noteId)) next[noteId] = error;
+            else delete next[noteId];
+          }
+          return next;
+        });
+        setNoteSavePending((current) => {
+          const next = { ...current };
+          for (const { noteId } of results) next[noteId] = pendingNoteChangesRef.current.has(noteId);
+          return next;
+        });
+        if (results.some(({ noteId, error }) => error && pendingNoteChangesRef.current.has(noteId))) {
+          setSaved(false);
+          return false;
         }
       }
-      const notePath = `users/${userId}/notes/${pendingNoteId}`;
-      const noteUpdate: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      if (noteChanges.title !== undefined) {
-        noteUpdate.title = clampString(noteChanges.title, BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH);
-      }
-      if (noteChanges.body !== undefined) {
-        noteUpdate.body = clampString(noteChanges.body, BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH);
-      }
-      if (noteChanges.tags !== undefined) {
-        noteUpdate.tags = sanitizeTags(noteChanges.tags);
-      }
-      if (noteChanges.favorite !== undefined) {
-        noteUpdate.favorite = Boolean(noteChanges.favorite);
-      }
-      if (noteChanges.folderId !== undefined) {
-        noteUpdate.folderId = noteChanges.folderId || "";
-      }
-      try {
-        await updateDoc(doc(db, "users", userId, "notes", pendingNoteId), noteUpdate);
-        inFlightNoteChangesRef.current.delete(pendingNoteId);
-        return { noteId: pendingNoteId, error: "" };
-      } catch (error) {
-        inFlightNoteChangesRef.current.delete(pendingNoteId);
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, notePath);
-        } catch (structuredErr) {
-          setFatalError(structuredErr as Error);
-        }
-        return { noteId: pendingNoteId, error: error instanceof Error ? error.message : String(error) };
-      }
-    }));
-
-    if (saveGeneration !== saveGenerationRef.current) return;
-    const failedResults = results.filter((result) => result.error);
-    setNoteSaveErrors((current) => {
-      const next = { ...current };
-      results.forEach(({ noteId: resultNoteId, error }) => {
-        if (error) next[resultNoteId] = error;
-        else delete next[resultNoteId];
-      });
-      return next;
+      if (!isCurrent()) return false;
+      setSaved(true);
+      return true;
+    }).finally(() => {
+      if (noteFlushRef.current === run) noteFlushRef.current = null;
     });
-    setNoteSavePending((current) => {
-      const next = { ...current };
-      results.forEach(({ noteId: resultNoteId }) => {
-        next[resultNoteId] = pendingNoteChangesRef.current.has(resultNoteId);
-      });
-      return next;
-    });
-    setSaved(failedResults.length === 0 && pendingNoteChangesRef.current.size === 0);
+    noteFlushRef.current = run;
+    return run;
   };
 
   const updateNote = async (changes: Partial<Note>) => {
@@ -650,16 +653,22 @@ function App() {
   };
 
   useEffect(() => {
-    const handleVisibilityOrUnload = () => {
-      if (pendingNoteChangesRef.current.size > 0) {
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden" && pendingNoteChangesRef.current.size > 0) {
         void flushPendingNoteSaves();
       }
     };
-    window.addEventListener("beforeunload", handleVisibilityOrUnload);
-    document.addEventListener("visibilitychange", handleVisibilityOrUnload);
+    const handleUnload = (event: BeforeUnloadEvent) => {
+      if (!pendingNoteChangesRef.current.size && !inFlightNoteChangesRef.current.size) return;
+      void flushPendingNoteSaves();
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleUnload);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      window.removeEventListener("beforeunload", handleVisibilityOrUnload);
-      document.removeEventListener("visibilitychange", handleVisibilityOrUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   });
 
@@ -996,12 +1005,23 @@ function App() {
 
   const uploadAttachments = async (files: File[]) => {
     if (!activeNote || !userId) return;
+    const noteId = activeNote.id;
+    const authGeneration = authGenerationRef.current;
+    const creating = creatingNotesRef.current.get(noteId);
+    if (creating && !(await creating)) return;
+    if (authGeneration !== authGenerationRef.current) return;
+    setSaveError("");
     const uploaded: Attachment[] = [];
     for (const file of files) {
+      if (authGeneration !== authGenerationRef.current) return;
+      if (file.size > 100 * 1024 * 1024) {
+        setSaveError("Bijlagen mogen maximaal 100 MB per bestand zijn.");
+        continue;
+      }
       const id = uuid();
       const safeFileName = clampString(file.name, BLUEPRINT_LIMITS.MAX_FILE_NAME_LENGTH);
       const path = clampString(
-        `knowledge-attachments/${userId}/${activeNote.id}/${id}-${safeFileName}`,
+        `knowledge-attachments/${userId}/${noteId}/${id}-${safeFileName}`,
         BLUEPRINT_LIMITS.MAX_STORAGE_PATH_LENGTH,
       );
       try {
@@ -1017,12 +1037,11 @@ function App() {
         continue;
       }
 
-      const attachmentPath = `users/${userId}/attachments/${id}`;
       try {
         await setDoc(doc(db, "users", userId, "attachments", id), {
           id,
           userId,
-          noteId: activeNote.id,
+          noteId,
           storagePath: path,
           fileName: safeFileName,
           mimeType: clampString(file.type || "", BLUEPRINT_LIMITS.MAX_MIME_TYPE_LENGTH),
@@ -1036,14 +1055,20 @@ function App() {
           storagePath: path,
           mimeType: file.type || undefined,
         });
-      } catch (firestoreError) {
+      } catch {
         await deleteObject(storageRef(storage, path)).catch(() => undefined);
-        handleFirestoreError(firestoreError, OperationType.CREATE, attachmentPath);
+        if (authGeneration === authGenerationRef.current) {
+          setSaveError("Bijlage kon niet aan deze notitie worden gekoppeld. Probeer opnieuw.");
+        }
       }
     }
-    if (uploaded.length) {
-      setNotes((current) => current.map((note) => note.id === activeNote.id ? { ...note, attachments: [...note.attachments, ...uploaded] } : note));
-      setSaved(true);
+    if (uploaded.length && authGeneration === authGenerationRef.current) {
+      setNotes((current) => current.map((note) => {
+        if (note.id !== noteId) return note;
+        const merged = new Map(note.attachments.map((item) => [item.id, item]));
+        for (const item of uploaded) merged.set(item.id, item);
+        return { ...note, attachments: Array.from(merged.values()) };
+      }));
     }
   };
 
@@ -1099,7 +1124,10 @@ function App() {
   };
 
   const handleSignOut = async () => {
-    await flushPendingNoteSaves();
+    if (!(await flushPendingNoteSaves())) {
+      setSaveError("Uitloggen gepauzeerd: er zijn nog niet-opgeslagen wijzigingen.");
+      return;
+    }
     cleanupSubscriptions();
     await signOut(auth);
   };
@@ -1235,7 +1263,7 @@ function App() {
           {activeNote ? <article ref={editorRef} className="editor-panel"><div className="editor-toolbar"><div className="editor-navigation"><button ref={editorBackRef} className="icon-button editor-back" aria-label="Back to notes" onClick={() => {
             setMobileEditor(false);
             window.requestAnimationFrame(() => notesPanelRef.current?.focus({ preventScroll: true }));
-          }}><ArrowLeft size={20} /></button><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div></div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => void openAttachment(attachment)}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => openNote(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
+          }}><ArrowLeft size={20} /></button><div className={`status-pill ${statusSaved ? "is-saved" : ""}`}><span /> {statusError || (activeNoteSavePending ? "Saving…" : saved ? "Saved" : "Saving…")}</div>{noteSaveErrors[activeNote.id] && <button type="button" className="icon-button" aria-label="Notitie opnieuw opslaan" title="Notitie opnieuw opslaan" onClick={() => { setSaveError(""); void flushPendingNoteSaves(); }}>Opnieuw</button>}</div><div className="editor-actions"><button className={`icon-button ${activeNote.favorite ? "is-active" : ""}`} onClick={() => void updateNote({ favorite: !activeNote.favorite })} aria-label={activeNote.favorite ? "Remove from favorites" : "Add to favorites"}><Star size={17} fill={activeNote.favorite ? "currentColor" : "none"} /></button><button className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip size={17} /></button><button className="icon-button" aria-label="Link note"><Link2 size={17} /></button><button className="icon-button note-delete" onClick={() => void deleteNote(activeNote.id)} aria-label={`Delete ${activeNote.title}`} title={`Delete ${activeNote.title}`}><Trash2 size={17} /></button></div></div><div className="editor-content"><div className="editor-kicker"><span className={`note-dot ${folderMap.get(activeNote.folderId)?.color || "violet"}`} /> <select className="note-folder-select" value={activeNote.folderId} onChange={(event) => void updateNote({ folderId: event.target.value })} aria-label="Move note to folder"><option value="">No folder</option>{[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select> <span>·</span> {activeNote.updated}</div><input className="title-input" value={activeNote.title} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_TITLE_LENGTH} onChange={(event) => void updateNote({ title: event.target.value })} aria-label="Note title" /><div className="editor-tags">{activeNote.tags.map((tag) => <button key={tag} type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`}><Hash size={13} />{tag}<X size={11} /></button>)}<input value={tagDraft} maxLength={BLUEPRINT_LIMITS.MAX_TAG_LENGTH} onChange={(event) => setTagDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add tag" aria-label="Add tag" /></div><textarea className="note-editor" value={activeNote.body} maxLength={BLUEPRINT_LIMITS.MAX_NOTE_BODY_LENGTH} onChange={(event) => void updateNote({ body: event.target.value })} placeholder="Start writing your note..." aria-label="Note content" />{!!activeNote.attachments.length && <div className="attachments"><div className="section-title"><Paperclip size={15} /> Attachments <span>{activeNote.attachments.length}</span></div>{activeNote.attachments.map((attachment) => <div className="attachment-row" key={attachment.id}><button className="attachment-open" onClick={() => void openAttachment(attachment)}><File size={15} /><span>{attachment.name}<small>{attachment.size}</small></span></button><button aria-label={`Remove ${attachment.name}`} onClick={() => void removeAttachment(attachment)}><X size={14} /></button></div>)}</div>}<div className="linked-section"><div className="section-title"><Link2 size={15} /> Linked notes <span>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).length}</span></div>{notes.filter((item) => item.id !== activeNote.id && item.folderId === activeNote.folderId).slice(0, 3).map((note) => <button key={note.id} onClick={() => openNote(note.id)}><File size={15} />{note.title}<ChevronRight size={14} /></button>)}</div></div><footer className="editor-footer"><span>Markdown</span><span>{activeNote.body.split(/\s+/).filter(Boolean).length} words</span><span>Private</span></footer><input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={addAttachments} /></article> : <article className="editor-panel"><div className="empty-state"><File size={22} /><strong>No note selected</strong><span>Create a note or pick one from the list.</span><button className="new-note-button" onClick={() => void createNote()}><Plus size={15} /> New note</button></div></article>}
         </div>}
       </section>
       {commandPaletteOpen && <CommandPalette onClose={() => setCommandPaletteOpen(false)} onNewNote={() => { setCommandPaletteOpen(false); void createNote(); }} onNewFolder={() => { setCommandPaletteOpen(false); createFolder(); }} onAllNotes={() => { setCommandPaletteOpen(false); showNotes(); }} onFavorites={() => { setCommandPaletteOpen(false); showNotes("favorites"); }} onRecent={() => { setCommandPaletteOpen(false); showNotes("recent"); }} onGraph={() => { setCommandPaletteOpen(false); showGraph(); }} onToggleTheme={() => { setCommandPaletteOpen(false); setTheme(theme === "light" ? "dark" : "light"); }} />}
