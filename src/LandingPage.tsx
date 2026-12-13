@@ -41,7 +41,7 @@ export default function LandingPage({
         </p>
         <div className="landing-actions">
           <button className="landing-cta" onClick={onLogin}>Open je vault <ArrowRight size={16} /></button>
-          <a className="landing-secondary" href="#features">Ontdek de functies</a>
+          <a className="landing-secondary" href="/aanmelden">Toegang aanvragen</a>
         </div>
       </section>
 
