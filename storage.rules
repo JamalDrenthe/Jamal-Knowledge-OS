@@ -1,11 +1,23 @@
 rules_version = '2';
-
 service firebase.storage {
   match /b/{bucket}/o {
+    function isGoogleUser() {
+      return request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function hasApprovedWorkspace(userId) {
+      return (isGoogleUser()
+              && (request.auth.token.email == 'info@jamaldrenthe.com'
+                  || firestore.exists(/databases/(default)/documents/users/$(userId))))
+          || (request.auth.token.firebase.sign_in_provider == 'password'
+              && firestore.exists(/databases/(default)/documents/accessApplications/$(userId))
+              && firestore.get(/databases/(default)/documents/accessApplications/$(userId)).data.status == 'approved'
+              && firestore.get(/databases/(default)/documents/accessApplications/$(userId)).data.email == request.auth.token.email);
+    }
     match /knowledge-attachments/{userId}/{allPaths=**} {
       allow read, write: if request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.uid == userId;
+        && request.auth.uid == userId
+        && hasApprovedWorkspace(userId);
     }
   }
 }

@@ -28,8 +28,24 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isGoogleUser() {
+      return isEmailVerified() && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isAdmin() {
+      return isGoogleUser() && request.auth.token.email == 'info@jamaldrenthe.com';
+    }
+
+    function isApprovedPasswordUser(userId) {
+      return request.auth.token.firebase.sign_in_provider == 'password'
+        && exists(/databases/$(database)/documents/accessApplications/$(userId))
+        && get(/databases/$(database)/documents/accessApplications/$(userId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/accessApplications/$(userId)).data.email == request.auth.token.email;
+    }
+
     function isOwner(userId) {
-      return isEmailVerified() && request.auth.uid == userId;
+      return isEmailVerified() && request.auth.uid == userId
+        && (isAdmin() || (isGoogleUser() && hasUserProfile(userId)) || isApprovedPasswordUser(userId));
     }
 
     function hasUserProfile(userId) {
@@ -95,9 +111,38 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidApplication(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'status', 'createdAt', 'reviewedAt', 'reviewedBy'])
+        && data.uid == uid && isValidId(uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && ((data.status == 'pending' && !data.keys().hasAny(['reviewedAt', 'reviewedBy']))
+            || (data.status in ['approved', 'rejected']
+                && data.keys().hasAll(['reviewedAt', 'reviewedBy'])
+                && data.reviewedAt is timestamp && isValidId(data.reviewedBy)));
+    }
+
     // 4. Collection Match Blocks
+    match /accessApplications/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && request.query.limit != null && request.query.limit <= 100;
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && isValidApplication(incoming(), uid)
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'pending' && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidApplication(incoming(), uid)
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedAt == request.time && incoming().reviewedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy']);
+      allow delete: if false;
+    }
+
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || (isGoogleUser() && request.auth.uid == userId));
       allow list: if false;
       allow create: if isOwner(userId)
         && isValidId(userId)

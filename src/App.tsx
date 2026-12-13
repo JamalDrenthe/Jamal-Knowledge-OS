@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ClipboardList,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -36,6 +37,8 @@ import {
   auth, BLUEPRINT_LIMITS, clampString, db, googleProvider, handleFirestoreError, OperationType, sanitizeTags, storage,
 } from "./lib/firebase";
 import LandingPage from "./LandingPage";
+import { AccessStatus, ApplicationsDashboard, PasswordLogin, RegisterPage } from "./components/Access";
+import { ACCESS_APPLICATIONS_ENABLED, inspectAccess, type AccessState } from "./lib/access";
 
 type Theme = "light" | "dark";
 type FolderItem = {
@@ -154,7 +157,7 @@ function App() {
   const [tagDraft, setTagDraft] = useState("");
   const [noteFilter, setNoteFilter] = useState<"all" | "recent" | "favorites">("all");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [workspaceView, setWorkspaceView] = useState<"notes" | "graph">("notes");
+  const [workspaceView, setWorkspaceView] = useState<"notes" | "graph" | "applications">("notes");
   const [mobileNav, setMobileNav] = useState(false);
   const [mobileEditor, setMobileEditor] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -164,9 +167,11 @@ function App() {
   const [folderFormError, setFolderFormError] = useState("");
   const [menuEditMode, setMenuEditMode] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [showAuth, setShowAuth] = useState(false);
+  const [showAuth, setShowAuth] = useState(() => /^\/inloggen\/?$/.test(window.location.pathname));
   const [sessionReady, setSessionReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [accessState, setAccessState] = useState<AccessState>("missing");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [saved, setSaved] = useState(true);
   const [saveError, setSaveError] = useState("");
@@ -222,7 +227,7 @@ function App() {
     const userRef = doc(db, "users", user.uid);
     try {
       const snap = await getDoc(userRef);
-      const displayName = clampString(user.displayName || "Jamal Drenthe", 200);
+      const displayName = clampString(user.displayName || user.email || "Knowledge OS", 200);
       const email = clampString(user.email || "", 320);
       if (!snap.exists()) {
         await setDoc(userRef, {
@@ -462,6 +467,7 @@ function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       authGenerationRef.current += 1;
+      setFatalError(null);
       const authGeneration = authGenerationRef.current;
 
       if (!firebaseUser) {
@@ -469,6 +475,8 @@ function App() {
         invalidatePendingNoteSaves();
         loadedWorkspaceUserRef.current = null;
         setCurrentUser(null);
+        setIsAdmin(false);
+        setWorkspaceView("notes");
         setUserId(null);
         setAuthenticated(false);
         setFolders([]);
@@ -481,20 +489,31 @@ function App() {
         return;
       }
 
-      if (!firebaseUser.emailVerified) {
-        await signOut(auth);
-        setAuthError("Bevestig je Google e-mailadres om toegang te krijgen tot je private workspace.");
-        setSessionReady(true);
-        setAuthenticated(false);
-        setWorkspaceReady(true);
-        return;
-      }
-
-      setAuthError("");
+      cleanupSubscriptions();
+      invalidatePendingNoteSaves();
+      loadedWorkspaceUserRef.current = null;
+      setAuthenticated(false);
+      setIsAdmin(false);
+      setUserId(null);
       setCurrentUser(firebaseUser);
+      setWorkspaceReady(false);
+      setSessionReady(false);
+      setShowAuth(false);
+      setAuthError("");
+      let access: { admin: boolean; state: AccessState };
+      try {
+        access = ACCESS_APPLICATIONS_ENABLED
+          ? await inspectAccess(firebaseUser)
+          : { admin: false, state: firebaseUser.emailVerified && firebaseUser.providerData.some(provider => provider.providerId === "google.com") ? "approved" : "missing" };
+      }
+      catch { access = { admin: false, state: "unavailable" }; }
+      if (authGeneration !== authGenerationRef.current) return;
+      setAccessState(access.state);
+      setIsAdmin(access.admin);
+      setSessionReady(true);
+      if (access.state !== "approved") return;
       setUserId(firebaseUser.uid);
       setAuthenticated(true);
-      setSessionReady(true);
 
       if (loadedWorkspaceUserRef.current !== firebaseUser.uid) {
         loadedWorkspaceUserRef.current = firebaseUser.uid;
@@ -1133,7 +1152,7 @@ function App() {
     await signOut(auth);
   };
 
-  const userDisplayName = currentUser?.displayName || "Jamal Drenthe";
+  const userDisplayName = currentUser?.displayName || currentUser?.email || "Knowledge OS";
   const userInitials = useMemo(() => {
     const source = currentUser?.displayName || currentUser?.email || "JD";
     const parts = source.trim().split(/\s+/);
@@ -1141,7 +1160,13 @@ function App() {
     return source.slice(0, 2).toUpperCase();
   }, [currentUser]);
 
+  const registrationPage = ACCESS_APPLICATIONS_ENABLED && /^\/aanmelden\/?$/.test(window.location.pathname);
   if (!sessionReady) return <main className="loading-screen">Loading your private vault…</main>;
+  if (registrationPage && !currentUser) return <RegisterPage />;
+  if (!authenticated && currentUser && ACCESS_APPLICATIONS_ENABLED) return <AccessStatus user={currentUser} state={accessState} />;
+  if (!authenticated && currentUser) {
+    return <main className="access-page"><section className="auth-modal access-card"><h1>Geen toegang</h1><p className="auth-copy">Gebruik een geverifieerd Google account.</p><button className="google-button" onClick={() => void signOut(auth)}>Uitloggen</button></section></main>;
+  }
   if (!authenticated) {
     return (
       <>
@@ -1199,6 +1224,7 @@ function App() {
           <NavItem icon={<Clock3 size={18} />} label="Recently edited" active={workspaceView === "notes" && noteFilter === "recent"} onClick={() => showNotes("recent")} />
           <NavItem icon={<Star size={18} />} label="Favorites" active={workspaceView === "notes" && noteFilter === "favorites"} onClick={() => showNotes("favorites")} count={String(notes.filter((note) => note.favorite).length)} />
           <NavItem icon={<Network size={18} />} label="Knowledge graph" active={workspaceView === "graph"} onClick={showGraph} />
+          {isAdmin && <NavItem icon={<ClipboardList size={18} />} label="Aanvragen" active={workspaceView === "applications"} onClick={() => { setWorkspaceView("applications"); setMobileNav(false); }} />}
 
           <div className="nav-label nav-label-with-action">
             <span>Folders</span>
@@ -1241,7 +1267,7 @@ function App() {
       <section className="workspace" inert={mobileNav}>
         <header className="topbar">
           <button ref={menuButtonRef} className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-expanded={mobileNav} aria-controls="workspace-navigation"><Menu size={21} /></button>
-          <div className="breadcrumbs"><span>Personal vault</span><span className="crumb-separator">/</span><strong>{workspaceView === "graph" ? "Knowledge graph" : collectionTitle}</strong></div>
+          <div className="breadcrumbs"><span>Personal vault</span><span className="crumb-separator">/</span><strong>{workspaceView === "applications" ? "Aanvragen" : workspaceView === "graph" ? "Knowledge graph" : collectionTitle}</strong></div>
           <div className="topbar-actions">
             <div className="search-box">
               <Search size={16} />
@@ -1258,7 +1284,7 @@ function App() {
           </div>
         </header>
 
-        {workspaceView === "graph" ? <GraphView notes={notes} folders={folders} onSelectNote={openNote} onNewNote={() => void createNote()} /> : <div className={`content-grid ${mobileEditor && activeNote ? "show-editor" : ""}`}>
+        {workspaceView === "applications" && isAdmin && currentUser ? <ApplicationsDashboard admin={currentUser} /> : workspaceView === "graph" ? <GraphView notes={notes} folders={folders} onSelectNote={openNote} onNewNote={() => void createNote()} /> : <div className={`content-grid ${mobileEditor && activeNote ? "show-editor" : ""}`}>
           <section ref={notesPanelRef} className="notes-panel" aria-labelledby="notes-heading" tabIndex={-1}><div className="panel-heading"><h1 id="notes-heading">{collectionTitle}</h1></div><div className="notes-meta"><span>{filteredNotes.length} notes</span><button onClick={() => setNotes((current) => [...current].sort((a, b) => a.title.localeCompare(b.title)))}>A–Z <ChevronDown size={13} /></button></div><div className="note-list">{filteredNotes.map((note) => <div className="note-card-row" key={note.id}><button className={`note-card ${activeNote?.id === note.id ? "selected" : ""}`} onClick={() => openNote(note.id)}><span className={`note-dot ${folderMap.get(note.folderId)?.color || "violet"}`} /><span className="note-card-body"><strong>{note.title}</strong><span>{note.body.split("\n")[0] || "Empty note"}</span><small>{note.updated} <i /> {note.tags.map((tag) => `#${tag}`).join("  ")}</small></span>{note.favorite && <span className="favorite-star"><Star size={13} fill="currentColor" /></span>}</button>{menuEditMode && <button type="button" className="note-delete-button" onClick={() => void deleteNote(note.id)} aria-label={`Delete ${note.title}`} title={`Delete ${note.title}`}><Trash2 size={13} /></button>}</div>)}{!filteredNotes.length && <div className="empty-state"><Search size={22} /><strong>No notes found</strong><span>Try another search or folder.</span></div>}</div></section>
 
           {activeNote ? <article ref={editorRef} className="editor-panel"><div className="editor-toolbar"><div className="editor-navigation"><button ref={editorBackRef} className="icon-button editor-back" aria-label="Back to notes" onClick={() => {
@@ -1288,11 +1314,13 @@ function AuthModal({ onClose, onGoogle, error, locked = false }: { onClose: () =
       <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onMouseDown={(event) => event.stopPropagation()}>
         {!locked && <button className="modal-close" onClick={onClose} aria-label="Close"><X size={17} /></button>}
         <div className="auth-icon"><Lock size={19} /></div>
-        <p className="eyebrow">Private workspace</p>
-        <h2 id="auth-title">Welcome back</h2>
-        <p className="auth-copy">Sign in with your Google account to access your private Knowledge OS vault.</p>
+        <p className="eyebrow">Privéwerkruimte</p>
+        <h2 id="auth-title">Inloggen</h2>
+        <p className="auth-copy">{ACCESS_APPLICATIONS_ENABLED ? "Log in met je accountnaam en wachtwoord. Heb je al een gekoppeld Google account? Gebruik dan de Google knop." : "Gebruik je bestaande Google account om je privéwerkruimte te openen."}</p>
         {error && <p className="auth-error" role="alert">{error}</p>}
-        <button className="google-button" onClick={onGoogle}><span>G</span> Continue with Google</button>
+        {ACCESS_APPLICATIONS_ENABLED && <><PasswordLogin /><div className="auth-divider">of</div></>}
+        <button className="google-button" onClick={onGoogle}><span>G</span> Doorgaan met Google</button>
+        {ACCESS_APPLICATIONS_ENABLED && <a className="auth-switch access-link" href="/aanmelden">Toegang aanvragen</a>}
       </section>
     </div>
   );
