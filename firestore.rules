@@ -44,7 +44,7 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isEmailVerified() && request.auth.uid == userId
+      return isSignedIn() && request.auth.uid == userId
         && (isAdmin() || (isGoogleUser() && hasUserProfile(userId)) || isApprovedPasswordUser(userId));
     }
 
