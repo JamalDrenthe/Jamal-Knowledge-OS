@@ -145,9 +145,7 @@ test("self-service approval is fail-closed in Firestore and Storage", { timeout:
   await assert.rejects(makeNote(rejected.db, rid), firestoreDenied);
   await assert.rejects(makeNote(newGoogle.db, "new-google-" + id), firestoreDenied);
   await approve(admin.db, uid, aid);
-  await assert.rejects(getDocFromServer(profile(unverified)), firestoreDenied);
-  await assert.rejects(upload(unverified), storageDenied);
-  assert.equal((await getDocFromServer(await makeNote(applicant.db, uid))).exists(), true);
-  await upload(applicant);
+  assert.equal((await getDocFromServer(await makeNote(unverified.db, uid))).exists(), true);
+  await upload(unverified);
   assert.deepEqual(await readFile(applicant.storage, objectName), Buffer.from("sample"));
 });

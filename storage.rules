@@ -2,7 +2,7 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isGoogleUser() {
-      return request.auth.token.firebase.sign_in_provider == 'google.com';
+      return request.auth.token.email_verified == true && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
     function hasApprovedWorkspace(userId) {
       return (isGoogleUser()
@@ -15,7 +15,6 @@ service firebase.storage {
     }
     match /knowledge-attachments/{userId}/{allPaths=**} {
       allow read, write: if request.auth != null
-        && request.auth.token.email_verified == true
         && request.auth.uid == userId
         && hasApprovedWorkspace(userId);
     }

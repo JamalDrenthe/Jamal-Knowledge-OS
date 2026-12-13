@@ -6,7 +6,7 @@ export const ACCESS_APPLICATIONS_ENABLED = import.meta.env.VITE_ENABLE_ACCESS_AP
 export const APPLICATIONS = "accessApplications";
 export const ADMIN_EMAIL = "info@jamaldrenthe.com";
 export type ApplicationStatus = "pending" | "approved" | "rejected";
-export type AccessState = ApplicationStatus | "missing" | "verify" | "unavailable";
+export type AccessState = ApplicationStatus | "missing" | "unavailable";
 export const applicationRef = (uid: string) => doc(db, APPLICATIONS, uid);
 export const applicationsRef = collection(db, APPLICATIONS);
 
@@ -21,7 +21,6 @@ export async function inspectAccess(user: User) {
   if (token.signInProvider !== "password") return { admin: false, state: "missing" as AccessState };
   const entry = await getDocFromServer(applicationRef(user.uid));
   if (!entry.exists()) return { admin: false, state: "missing" as AccessState };
-  if (!user.emailVerified) return { admin: false, state: "verify" as AccessState };
   return { admin: false, state: entry.get("status") as AccessState };
 }
 
