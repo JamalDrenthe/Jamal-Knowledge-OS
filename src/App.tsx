@@ -38,7 +38,7 @@ import {
 } from "./lib/firebase";
 import LandingPage from "./LandingPage";
 import { AccessStatus, ApplicationsDashboard, PasswordLogin, RegisterPage } from "./components/Access";
-import { inspectAccess, type AccessState } from "./lib/access";
+import { ACCESS_APPLICATIONS_ENABLED, inspectAccess, type AccessState } from "./lib/access";
 
 type Theme = "light" | "dark";
 type FolderItem = {
@@ -501,7 +501,11 @@ function App() {
       setShowAuth(false);
       setAuthError("");
       let access: { admin: boolean; state: AccessState };
-      try { access = await inspectAccess(firebaseUser); }
+      try {
+        access = ACCESS_APPLICATIONS_ENABLED
+          ? await inspectAccess(firebaseUser)
+          : { admin: false, state: firebaseUser.emailVerified && firebaseUser.providerData.some(provider => provider.providerId === "google.com") ? "approved" : "missing" };
+      }
       catch { access = { admin: false, state: "unavailable" }; }
       if (authGeneration !== authGenerationRef.current) return;
       setAccessState(access.state);
@@ -1156,10 +1160,13 @@ function App() {
     return source.slice(0, 2).toUpperCase();
   }, [currentUser]);
 
-  const registrationPage = /^\/aanmelden\/?$/.test(window.location.pathname);
+  const registrationPage = ACCESS_APPLICATIONS_ENABLED && /^\/aanmelden\/?$/.test(window.location.pathname);
   if (!sessionReady) return <main className="loading-screen">Loading your private vault…</main>;
   if (registrationPage && !currentUser) return <RegisterPage />;
-  if (!authenticated && currentUser) return <AccessStatus user={currentUser} state={accessState} />;
+  if (!authenticated && currentUser && ACCESS_APPLICATIONS_ENABLED) return <AccessStatus user={currentUser} state={accessState} />;
+  if (!authenticated && currentUser) {
+    return <main className="access-page"><section className="auth-modal access-card"><h1>Geen toegang</h1><p className="auth-copy">Gebruik een geverifieerd Google account.</p><button className="google-button" onClick={() => void signOut(auth)}>Uitloggen</button></section></main>;
+  }
   if (!authenticated) {
     return (
       <>
@@ -1309,12 +1316,11 @@ function AuthModal({ onClose, onGoogle, error, locked = false }: { onClose: () =
         <div className="auth-icon"><Lock size={19} /></div>
         <p className="eyebrow">Privéwerkruimte</p>
         <h2 id="auth-title">Inloggen</h2>
-        <p className="auth-copy">Log in met je accountnaam en wachtwoord. Heb je al een gekoppeld Google account? Gebruik dan de Google knop.</p>
+        <p className="auth-copy">{ACCESS_APPLICATIONS_ENABLED ? "Log in met je accountnaam en wachtwoord. Heb je al een gekoppeld Google account? Gebruik dan de Google knop." : "Gebruik je bestaande Google account om je privéwerkruimte te openen."}</p>
         {error && <p className="auth-error" role="alert">{error}</p>}
-        <PasswordLogin />
-        <div className="auth-divider">of</div>
+        {ACCESS_APPLICATIONS_ENABLED && <><PasswordLogin /><div className="auth-divider">of</div></>}
         <button className="google-button" onClick={onGoogle}><span>G</span> Doorgaan met Google</button>
-        <a className="auth-switch access-link" href="/aanmelden">Toegang aanvragen</a>
+        {ACCESS_APPLICATIONS_ENABLED && <a className="auth-switch access-link" href="/aanmelden">Toegang aanvragen</a>}
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { ACCESS_APPLICATIONS_ENABLED } from "./lib/access";
 import { ArrowRight, FolderTree, Link2, Lock, Network, Paperclip, ShieldCheck, Star, Tags } from "lucide-react";
 
 const features = [
@@ -41,7 +42,7 @@ export default function LandingPage({
         </p>
         <div className="landing-actions">
           <button className="landing-cta" onClick={onLogin}>Open je vault <ArrowRight size={16} /></button>
-          <a className="landing-secondary" href="/aanmelden">Toegang aanvragen</a>
+          <a className="landing-secondary" href={ACCESS_APPLICATIONS_ENABLED ? "/aanmelden" : "#features"}>{ACCESS_APPLICATIONS_ENABLED ? "Toegang aanvragen" : "Ontdek de functies"}</a>
         </div>
       </section>
 

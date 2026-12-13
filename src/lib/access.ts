@@ -2,6 +2,7 @@ import { getIdTokenResult, type User } from "firebase/auth";
 import { collection, doc, getDocFromServer, runTransaction, serverTimestamp } from "firebase/firestore";
 import { db } from "./firebase";
 
+export const ACCESS_APPLICATIONS_ENABLED = import.meta.env.VITE_ENABLE_ACCESS_APPLICATIONS === "true";
 export const APPLICATIONS = "accessApplications";
 export const ADMIN_EMAIL = "info@jamaldrenthe.com";
 export type ApplicationStatus = "pending" | "approved" | "rejected";
