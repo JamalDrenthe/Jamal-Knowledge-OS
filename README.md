@@ -1,5 +1,11 @@
 # Knowledge OS — Private Second Brain & Knowledge Graph
 
+**Website:** [knowledge.jamaldrenthe.com](https://knowledge.jamaldrenthe.com/)
+
+## Projectstatus
+
+Knowledge OS is een privéwerkruimte voor notities, gelinkte kennis, mappen, een interactieve kennisgrafiek en bijlagen. Aanmelden en goedkeuren door een beheerder is in de code opgenomen en getest. De volledige werking van de aanmeldroute en privébijlagen in productie is nog niet bevestigd.
+
 Knowledge OS is a private, cloud-synced Knowledge Operating System combining a clean note-taking environment with hierarchical folder organization, bidirectional note links, an interactive Knowledge Graph, file attachments, and Firebase persistence.
 
 ## Tech Stack
