@@ -1,5 +1,6 @@
+import { useEffect, useRef, useState } from "react";
 import { ACCESS_APPLICATIONS_ENABLED } from "./lib/access";
-import { ArrowRight, FolderTree, Link2, Lock, Network, Paperclip, ShieldCheck, Star, Tags } from "lucide-react";
+import { ArrowRight, FolderTree, Link2, Lock, Menu, Network, Paperclip, ShieldCheck, Star, Tags, X } from "lucide-react";
 
 const features = [
   { icon: <FolderTree size={19} />, title: "Mappen & hiërarchie", text: "Organiseer notities in een eigen mappenboom met nesting, volgorde en bewerkingsmodus." },
@@ -19,6 +20,30 @@ export default function LandingPage({
   authError?: string | null;
   theme?: "light" | "dark";
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const loginRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    loginRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setMenuOpen(false);
+      toggleRef.current?.focus();
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [menuOpen]);
+
   const logoSrc = theme === "dark" ? "/jdlogo-dark-transparent.png" : "/jdlogo-mark-light.png";
 
   return (
@@ -29,7 +54,14 @@ export default function LandingPage({
           <img src={logoSrc} alt="Jamal Drenthe" className="brand-logo" />
           <span>Knowledge OS</span>
         </div>
-        <button className="landing-login" onClick={onLogin}>Inloggen <ArrowRight size={14} /></button>
+        <div className="landing-menu" ref={menuRef}>
+          <button ref={toggleRef} type="button" className="landing-login landing-menu-toggle" aria-label="Navigatiemenu" aria-expanded={menuOpen} aria-controls="landing-nav-menu" onClick={() => setMenuOpen((open) => !open)}>
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+          </button>
+          <nav id="landing-nav-menu" className="landing-menu-panel" aria-label="Hoofdnavigatie" hidden={!menuOpen}>
+            <button ref={loginRef} type="button" className="landing-login" onClick={() => { setMenuOpen(false); onLogin(); }}>Inloggen <ArrowRight size={14} aria-hidden="true" /></button>
+          </nav>
+        </div>
       </header>
 
       <section className="landing-hero">

@@ -260,6 +260,12 @@ button { border: 0; cursor: pointer; }
 .landing-brand .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--line); border-radius: 9px; }
 .landing-login { display: flex; align-items: center; gap: 6px; padding: 9px 16px; color: var(--text); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; transition: .2s ease; }
 .landing-login:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.landing-menu { position: relative; }
+.landing-menu-toggle { justify-content: center; min-width: 44px; min-height: 44px; padding: 8px; }
+.landing-menu-panel { position: absolute; z-index: 20; top: calc(100% + 8px); right: 0; width: min(15rem, calc(100vw - 40px)); padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-solid); box-shadow: 0 12px 28px #0002; }
+.landing-menu-panel .landing-login { justify-content: space-between; width: 100%; min-height: 44px; }
+.landing-menu .landing-login:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
 .landing-hero { display: flex; flex-direction: column; align-items: center; gap: 20px; padding: clamp(48px, 10vh, 110px) 24px clamp(32px, 6vh, 64px); text-align: center; }
 .landing-badge { display: flex; align-items: center; gap: 7px; padding: 7px 14px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; font: 10px "DM Mono", monospace; letter-spacing: .04em; }
 .landing-hero h1 { margin: 0; font: 600 clamp(38px, 7vw, 72px)/1.05 "Playfair Display", serif; letter-spacing: -.045em; }
